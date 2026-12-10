@@ -41,8 +41,9 @@ for tests and the `chimera` CLI.
 - **Bestiary**: songbird (two-voice syrinx), seal, alligator, elephant and chicken. The chicken
   (chick ↔ hen ↔ rooster: air sacs, a syrinx at the foot of a long ringed trachea, larynx,
   throat, beak) clucks, cackles and crows, and **sings**: type words, pick a tune, press Sing, and
-  each syllable becomes what a chicken can do (b/p/m close the beak, k/g/h close the larynx,
-  vowels set the gape and throat). `chimera render chicken "Daisy Bell"` renders it offline.
+  each syllable is sung through a mouth with a tongue, the way a parrot talks (vowels move the
+  tongue and beak, t/d/n and k/g seal the tongue front or back, s/sh hiss, b/p/m close the beak),
+  over the syrinx's cackling voice. `chimera render chicken "Daisy Bell"` renders it offline.
 - **Duet** (`?show=<id>`): two 3D heads replay a pre-rendered song.
 
 Male, female and child bodies blend continuously. Everything on screen animates from live

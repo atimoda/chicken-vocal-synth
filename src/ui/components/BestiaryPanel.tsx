@@ -141,7 +141,7 @@ function ChickenLyrics() {
         rows={Math.min(4, Math.max(2, lyrics.split("\n").length))}
         aria-label="Words for the chicken to sing"
         placeholder="Type the words to sing"
-        title="Each syllable becomes a chicken gesture: b, p, m close the beak; k, g, h close the larynx; vowels set the beak gape and throat. A line goes to each phrase of the tune."
+        title="Each syllable becomes a chicken gesture: vowels move the tongue and the beak gape; b, p, m close the beak; t, d, n and k, g seal the tongue at the front or back; s, sh, f hiss through a narrow gap; h narrows the larynx. A line goes to each phrase of the tune."
       />
     </div>
   );

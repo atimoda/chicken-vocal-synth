@@ -164,3 +164,34 @@ fn the_chicken_holds_at_every_device_rate() {
         }
     }
 }
+
+#[test]
+fn the_tongue_moves_the_formants() {
+    // the sound of each held vowel, from the syrinx to the beak: "ee" has a low first resonance,
+    // "ah" a high one, "oo" all of its energy low. Before the chicken had a
+    // tongue, "ee" and "ah" peaked within 60 Hz of each other (964/1831 against 1019/1833).
+    use chimera::airway::frequency::{find_peaks, linspace, transfer_function};
+    use chimera::creatures::chicken_sing::vowel_params;
+    let freqs = linspace(100.0, 5000.0, 1000);
+    let shape = |ipa: &str| {
+        chimera::creatures::init();
+        let def = creature_by_id("chicken").unwrap();
+        let init: Vec<(usize, f64)> = vowel_params(ipa).iter().map(|(k, x)| (def.param_index(k).unwrap(), *x)).collect();
+        let v = CreatureVoice::new(def, FS, &init);
+        let trachea = v.sim.tubes().iter().find(|(n, _)| *n == "trachea").unwrap().1;
+        let h = transfer_function(&v.sim.net().unwrap().linear_elements(), trachea.first_node(), &freqs, &[]);
+        let f1 = find_peaks(&freqs, &h.mag, 200.0)[0].freq;
+        // centre of the power below 4 kHz
+        let (mut num, mut den) = (0.0, 0.0);
+        for (f, m) in freqs.iter().zip(&h.mag) {
+            if *f < 4000.0 {
+                num += f * m * m;
+                den += m * m;
+            }
+        }
+        (f1, num / den)
+    };
+    let (ee, ah, oo) = (shape("i"), shape("ɑ"), shape("u"));
+    assert!(ee.0 < ah.0 * 0.7, "F1: ee {} ah {}", ee.0, ah.0);
+    assert!(oo.1 < 0.6 * ee.1.min(ah.1), "centroids: ee {} ah {} oo {}", ee.1, ah.1, oo.1);
+}
