@@ -352,6 +352,8 @@ export interface ChickenSingOptions {
   staccato?: number;
   /** when the first beat falls (s from now); its onset consonants come before */
   t0?: number;
+  /** 0 holds notes like a singer … 1 (the default) clucks every syllable like a laying cackle */
+  cackle?: number;
 }
 
 export interface CreatureTelemetry {

@@ -16,6 +16,10 @@
 //! - each note starts with a pressure accent that decays: the chicken's swell ("bu-KAAAK"); its
 //!   pitch scoops up into the note, since pitch rides on the breath.
 //! - words are cut apart (the gate dips) the way a chicken's calls are; phrases breathe.
+//! - by default it **cackles** rather than sings (`cackle`): each syllable is a cluck that starts
+//!   above its note and falls, a held vowel is broken into "a-a-a" clucks by the larynx (five to
+//!   eight a second, as a hen's cackle), every syllable is cut from the next, and a phrase's last
+//!   long note is a short "KAAAK" that swells above the note, then silence.
 //!
 //! Onset consonants land before the beat, as the human singer's do.
 
@@ -44,11 +48,16 @@ pub struct ChickenSingOptions {
     pub staccato: f64,
     /// plan time of the first note's beat (its onset consonants come before)
     pub t0: f64,
+    /// 0..1: how much it cackles instead of singing. At 1 every syllable is a cluck that starts
+    /// high and falls, a held vowel is broken into "a-a-a" clucks by the larynx, every syllable
+    /// is cut from the next, the voice rasps on each accent, and a phrase's long last note swells
+    /// into a "KAAAK"; at 0 it holds its notes like a singer
+    pub cackle: f64,
 }
 
 impl Default for ChickenSingOptions {
     fn default() -> Self {
-        ChickenSingOptions { bpm: 100.0, shift: 0.0, size: 0.6, pressure: 1.8, harsh: 0.5, rough: 0.3, staccato: 0.6, t0: 0.3 }
+        ChickenSingOptions { bpm: 100.0, shift: 0.0, size: 0.6, pressure: 1.8, harsh: 0.5, rough: 0.3, staccato: 0.6, t0: 0.3, cackle: 1.0 }
     }
 }
 
@@ -232,6 +241,26 @@ fn consonants(keys: &mut Vec<CallKey>, mut t: f64, c: &[(Shape, Manner, f64)]) {
     }
 }
 
+/// A held vowel from `from` to `to` broken into clucks `period` apart: before each, the larynx
+/// snaps shut for a moment (a glottal "k"), then the cluck starts high, with a pressure kick, and
+/// falls. The pitch falls through each cluck from `hz · (1 + 0.08c)` to `hz · (1 − 0.06c)`.
+fn clucks(keys: &mut Vec<CallKey>, from: f64, to: f64, period: f64, hz: f64, p: f64, harsh: f64, c: f64) {
+    let n = ((to - from) / period - 0.6).floor();
+    if n < 1.0 || c <= 0.0 {
+        return;
+    }
+    let period = (to - from) / (n + 0.6);
+    for k in 1..=(n as usize) {
+        let tp = from + k as f64 * period;
+        keys.push(CallKey::new(tp - 0.04, &[("larynx", 1.0), ("gate", 1.0), ("pitch", hz * (1.0 - 0.06 * c))]).curve(Curve::Exp));
+        keys.push(CallKey::new(tp - 0.024, &[("larynx", 1.0 - c), ("gate", 1.0 - 0.85 * c)]));
+        keys.push(CallKey::new(tp - 0.006, &[("larynx", 1.0 - c), ("gate", 1.0 - 0.85 * c)]));
+        keys.push(CallKey::new(tp, &[("larynx", 1.0), ("gate", 1.0), ("pitch", hz * (1.0 + 0.08 * c)), ("pressure", p * (1.0 + 0.45 * c)), ("harsh", harsh)]).curve(Curve::Step));
+        keys.push(CallKey::new(tp + js_min(0.08, period * 0.5), &[("pressure", p)]));
+    }
+    keys.push(CallKey::new(to, &[("pitch", hz * (1.0 - 0.06 * c))]).curve(Curve::Exp));
+}
+
 /// The score for a melody: keys for the chicken's params and its gate, from `t = 0`.
 pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
     let beat = 60.0 / js_max(20.0, o.bpm);
@@ -241,6 +270,12 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         &[("gate", 0.0), ("size", o.size), ("harsh", o.harsh), ("rough", o.rough), ("tension", 0.45), ("pressure", p), ("larynx", 1.0), ("voice", 1.0), ("breath", 0.0)],
     )];
     let melisma = |s: &Syllable| s.melisma == Some(true);
+    let c = js_max(0.0, js_min(1.0, o.cackle));
+    // the rasp on each accent, and between them
+    let harsh_hi = js_min(1.0, o.harsh + 0.4 * c);
+    let harsh_lo = js_min(1.0, o.harsh + 0.15 * c);
+    // a hen's cackle clucks five to eight times a second
+    let period = js_max(0.12, js_min(0.2, beat / 3.0));
     let mut t = o.t0;
     // the gate is open (breath flowing) from the previous note
     let mut flowing = false;
@@ -262,7 +297,7 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         let next_melisma = notes.get(i + 1).is_some_and(|m| m.midi > 0.0 && melisma(&m.syl));
         // a breath follows: the phrase ends, a rest comes, or the song does
         let breath = s.phrase_end || notes.get(i + 1).is_none_or(|m| m.midi <= 0.0);
-        let (main, glide) = if melisma(s) {
+        let (mut main, mut glide) = if melisma(s) {
             match held {
                 Some((_, m, g)) => (g.unwrap_or(m), None),
                 None => vowel(&s.nucleus),
@@ -270,12 +305,17 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         } else {
             vowel(&s.nucleus)
         };
+        // a cackling vowel is a little breathy (air rushing past the syrinx)
+        main.breath = js_max(main.breath, 0.03 * c);
+        if let Some(g) = glide.as_mut() {
+            g.breath = js_max(g.breath, 0.03 * c);
+        }
         // the syllable that owns this note's coda and word/phrase end: the first note of a melisma
         let owner = if melisma(s) { held.map(|h| h.0).unwrap_or(s) } else { s };
         if !melisma(s) {
             held = Some((s, main, glide));
             // onset consonants, before the beat, in the time the note before left them (see `next_on`)
-            let (c, len) = cluster(&s.onset, js_max(0.0, js_min(0.2, ts - free)));
+            let (cons, len) = cluster(&s.onset, js_max(0.0, js_min(0.2, ts - free)));
             let a = ts - len;
             if !flowing {
                 // breathe in, then open the air sacs at the first closure: pressure builds behind it
@@ -284,18 +324,24 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
             } else {
                 keys.push(CallKey::new(a, &[("gate", 1.0)]));
             }
-            consonants(&mut keys, a, &c);
-            // the vowel: pitch scoops up, pressure accent decays
-            let from = if c.is_empty() && !flowing { hz * 0.88 } else { hz * 0.93 };
-            push(&mut keys, ts, &main, &[("gate", 1.0), ("pitch", from), ("pressure", p * 1.45)], Some(Curve::Step));
-            keys.push(CallKey::new(ts + js_min(0.06, dur * 0.3), &[("pitch", hz)]).curve(Curve::Exp));
-            keys.push(CallKey::new(ts + js_min(0.18, dur * 0.6), &[("pressure", p)]));
+            consonants(&mut keys, a, &cons);
+            // the vowel: a singer's pitch scoops up into the note, a cackle's starts above it and
+            // falls; the pressure accent (stronger when cackling) decays
+            let scoop = if cons.is_empty() && !flowing { 0.88 } else { 0.93 };
+            let from = hz * (scoop + (1.1 - scoop) * c);
+            push(&mut keys, ts, &main, &[("gate", 1.0), ("pitch", from), ("pressure", p * (1.45 + 0.5 * c)), ("harsh", harsh_hi)], Some(Curve::Step));
+            keys.push(CallKey::new(ts + js_min(0.06, dur * 0.3), &[("pitch", hz * (1.0 + 0.02 * c))]).curve(Curve::Exp));
+            keys.push(CallKey::new(ts + js_min(0.18, dur * 0.6), &[("pressure", p), ("harsh", harsh_lo)]));
         } else {
             // a held vowel moves to the new pitch (a slur)
             keys.push(CallKey::new(ts, &[("pitch", prev_hz)]));
             keys.push(CallKey::new(ts + js_min(0.05, dur * 0.3), &[("pitch", hz)]).curve(Curve::Exp));
             keys.push(CallKey::new(ts, &[("pressure", p * 1.15)]));
             keys.push(CallKey::new(ts + js_min(0.15, dur * 0.5), &[("pressure", p)]));
+        }
+        if next_melisma {
+            // a melisma's notes cluck through to the next one
+            clucks(&mut keys, ts, te, period, hz, p, harsh_hi, c);
         }
         flowing = true;
         prev_hz = hz;
@@ -305,23 +351,37 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         }
         // the end of the syllable: coda, then a cut between words or a breath at a phrase end
         let breath = breath || owner.phrase_end;
+        // a cackle cuts every syllable from the next, a word end deeper
         let gap = if breath {
             js_min(0.08, dur * 0.25)
         } else if owner.word_end {
-            js_min(0.05, dur * 0.2) * o.staccato
+            js_min(0.05, dur * 0.2) * js_max(o.staccato, c)
         } else {
-            0.0
+            js_min(0.035, dur * 0.15) * c
         };
         // the next syllable's onset consonants come before its beat, so this note leaves them room
         // (at most 0.35 of it, 0.2 s): without it a word's first consonant, squeezed between this
         // note's end and the next beat, was only a click
         // (and at least 0.3 of the note stays vowel, so a short note's coda still seals)
-        let (c, len) = cluster(&owner.coda, js_max(0.0, dur * 0.4));
+        let (coda, len) = cluster(&owner.coda, js_max(0.0, dur * 0.4));
         let next_on = match notes.get(i + 1) {
             Some(m) if m.midi > 0.0 && !melisma(&m.syl) => cluster(&m.syl.onset, js_max(0.0, js_min(js_min(0.2, dur * 0.35), dur * 0.7 - gap - len))).1,
             _ => 0.0,
         };
-        let ve = te - next_on - gap - len;
+        let mut ve = te - next_on - gap - len;
+        // a cackle doesn't hold a phrase's last note: its "KAAAK" lasts at most 0.6 s, and the
+        // rest of the note is silence
+        let cut = if breath { c * js_max(0.0, ve - ts - 0.6) } else { 0.0 };
+        ve -= cut;
+        // a long note at a phrase's end swells into a "KAAAK": up, louder and harsher, then falls;
+        // any other long vowel is broken into clucks
+        let kaak = breath && c > 0.0 && ve - ts > 0.35;
+        if kaak {
+            let top = ts + 0.35 * (ve - ts);
+            keys.push(CallKey::new(top, &[("pitch", hz * (1.0 + 0.1 * c)), ("pressure", p * (1.2 + 0.6 * c)), ("harsh", harsh_hi)]).curve(Curve::Exp));
+        } else {
+            clucks(&mut keys, ts, ve, period, hz, p, harsh_hi, c);
+        }
         // the vowel holds (a diphthong glides in its last third)
         if let Some(g) = glide {
             let at = js_max(ts + 0.05, ve - js_min(0.15, (ve - ts) * 0.4));
@@ -330,22 +390,23 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         } else {
             push(&mut keys, js_max(ts + 0.02, ve - 0.01), &main, &[], None);
         }
-        consonants(&mut keys, ve, &c);
-        let end = te - next_on - gap;
+        consonants(&mut keys, ve, &coda);
+        let end = te - next_on - gap - cut;
         if breath {
-            keys.push(CallKey::new(end, &[("gate", 1.0), ("pitch", hz)]));
+            keys.push(CallKey::new(end, &[("gate", 1.0), ("pitch", hz * (1.0 - 0.1 * c)), ("pressure", p)]).curve(Curve::Exp));
             keys.push(CallKey::new(end + 0.035, &[("gate", 0.0), ("pitch", hz * 0.85)]).curve(Curve::Exp));
             flowing = false;
         } else if gap > 0.0 {
+            let dip = if owner.word_end { js_max(o.staccato, c) } else { c };
             keys.push(CallKey::new(end, &[("gate", 1.0)]));
-            keys.push(CallKey::new(end + gap * 0.6, &[("gate", 1.0 - 0.8 * o.staccato)]));
+            keys.push(CallKey::new(end + gap * 0.6, &[("gate", 1.0 - 0.8 * dip)]));
         }
         // after the last consonant, back to a neutral shape for the next onset to move from
-        if !c.is_empty() {
+        if !coda.is_empty() {
             push(&mut keys, end + js_min(0.02, gap), &SCHWA, &[], None);
         }
         free = if flowing { end + gap * 0.6 } else { end + 0.035 };
-        if !c.is_empty() {
+        if !coda.is_empty() {
             // the next onset starts after the neutral shape above, never under it
             free = js_max(free, end + js_min(0.02, gap));
         }
@@ -409,5 +470,22 @@ mod tests {
         let hiss: Vec<f64> = keys.iter().filter(|k| k.t > o.t0 + 0.1 && k.t < beat2 && k.v.0.contains(&("height", 0.95))).map(|k| k.t).collect();
         let held = hiss.iter().cloned().fold(f64::MIN, f64::max) - hiss.iter().cloned().fold(f64::MAX, f64::min);
         assert!(held > 0.06, "the s of saw is held {held} s");
+    }
+
+    #[test]
+    fn a_cackled_vowel_is_broken_into_clucks() {
+        // one long "ah" inside a phrase: cackling, the larynx snaps shut between clucks; sung, it
+        // never closes
+        let notes = vec![
+            SungNote { midi: 64.0, beats: 2.0, syl: syl(&[], "ɑ", &[], true, false) },
+            SungNote { midi: 64.0, beats: 1.0, syl: syl(&["b"], "ɑ", &[], true, true) },
+        ];
+        let closes = |cackle: f64| {
+            let keys = sing_keys(&notes, &ChickenSingOptions { bpm: 90.0, cackle, ..Default::default() });
+            keys.iter().filter(|k| k.v.0.contains(&("larynx", 0.0))).count()
+        };
+        assert_eq!(closes(0.0), 0);
+        // 1.33 s at clucks 0.2 s apart: six closures, each held by two keys
+        assert!(closes(1.0) >= 8, "{} larynx-closed keys", closes(1.0));
     }
 }

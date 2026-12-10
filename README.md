@@ -43,7 +43,8 @@ for tests and the `chimera` CLI.
   throat, beak) clucks, cackles and crows, and **sings**: type words, pick a tune, press Sing, and
   each syllable is sung through a mouth with a tongue, the way a parrot talks (vowels move the
   tongue and beak, t/d/n and k/g seal the tongue front or back, s/sh hiss, b/p/m close the beak),
-  over the syrinx's cackling voice. `chimera render chicken "Daisy Bell"` renders it offline.
+  cackled the way a hen does: clucks that fall, "a-a-a" broken by the larynx, a "KAAAK" to end
+  a phrase (`--cackle 0` sings legato instead). `chimera render chicken "Daisy Bell"` renders it offline.
 - **Duet** (`?show=<id>`): two 3D heads replay a pre-rendered song.
 
 Male, female and child bodies blend continuously. Everything on screen animates from live

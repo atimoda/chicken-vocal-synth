@@ -89,7 +89,8 @@ fn bagawk() -> Vec<SungNote> {
 
 #[test]
 fn a_sung_score_plays_each_note_at_its_pitch_then_ends() {
-    let o = ChickenSingOptions { bpm: 120.0, ..Default::default() };
+    // sung like a singer (cackle 0): the last note holds its pitch
+    let o = ChickenSingOptions { bpm: 120.0, cackle: 0.0, ..Default::default() };
     let keys = sing_keys(&bagawk(), &o);
     let mut v = voice(&[]);
     v.play_score(&keys, 1.0);
@@ -194,4 +195,21 @@ fn the_tongue_moves_the_formants() {
     let (ee, ah, oo) = (shape("i"), shape("ɑ"), shape("u"));
     assert!(ee.0 < ah.0 * 0.7, "F1: ee {} ah {}", ee.0, ah.0);
     assert!(oo.1 < 0.6 * ee.1.min(ah.1), "centroids: ee {} ah {} oo {}", ee.1, ah.1, oo.1);
+}
+
+#[test]
+fn a_cackled_phrase_ends_in_a_kaak_above_its_note() {
+    // cackling (the default), "gawk" swells above its C5 and falls, as a hen's "bu-KAAAK" does
+    let o = ChickenSingOptions { bpm: 120.0, ..Default::default() };
+    let keys = sing_keys(&bagawk(), &o);
+    let mut v = voice(&[]);
+    v.play_score(&keys, 1.0);
+    let end = keys.iter().map(|k| k.t).fold(0.0, f64::max) + 0.3;
+    let out = render(&mut v, end, 128);
+    assert!(out.iter().all(|x| x.is_finite()));
+    let beat = 0.5;
+    let t = o.t0 + 1.5 * beat + 0.75 * beat;
+    let i = (t * FS) as usize;
+    let got = pitch_of(&out[i..i + 2048]);
+    assert!(got > 523.25 * 1.03 && got < 523.25 * 1.15, "kaak at {got} Hz, wanted 3-15% above C5");
 }
