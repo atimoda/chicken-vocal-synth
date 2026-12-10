@@ -315,11 +315,12 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         // the next syllable's onset consonants come before its beat, so this note leaves them room
         // (at most 0.35 of it, 0.2 s): without it a word's first consonant, squeezed between this
         // note's end and the next beat, was only a click
+        // (and at least 0.3 of the note stays vowel, so a short note's coda still seals)
+        let (c, len) = cluster(&owner.coda, js_max(0.0, dur * 0.4));
         let next_on = match notes.get(i + 1) {
-            Some(m) if m.midi > 0.0 && !melisma(&m.syl) => cluster(&m.syl.onset, js_min(0.2, dur * 0.35)).1,
+            Some(m) if m.midi > 0.0 && !melisma(&m.syl) => cluster(&m.syl.onset, js_max(0.0, js_min(js_min(0.2, dur * 0.35), dur * 0.7 - gap - len))).1,
             _ => 0.0,
         };
-        let (c, len) = cluster(&owner.coda, js_max(0.0, dur * 0.4));
         let ve = te - next_on - gap - len;
         // the vowel holds (a diphthong glides in its last third)
         if let Some(g) = glide {
@@ -344,6 +345,10 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
             push(&mut keys, end + js_min(0.02, gap), &SCHWA, &[], None);
         }
         free = if flowing { end + gap * 0.6 } else { end + 0.035 };
+        if !c.is_empty() {
+            // the next onset starts after the neutral shape above, never under it
+            free = js_max(free, end + js_min(0.02, gap));
+        }
     }
     if flowing {
         keys.push(CallKey::new(t, &[("gate", 1.0)]));
