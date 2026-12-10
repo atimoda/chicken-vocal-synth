@@ -89,7 +89,8 @@ fn bagawk() -> Vec<SungNote> {
 
 #[test]
 fn a_sung_score_plays_each_note_at_its_pitch_then_ends() {
-    let o = ChickenSingOptions { bpm: 120.0, ..Default::default() };
+    // sung like a singer (cackle 0): the last note holds its pitch
+    let o = ChickenSingOptions { bpm: 120.0, cackle: 0.0, ..Default::default() };
     let keys = sing_keys(&bagawk(), &o);
     let mut v = voice(&[]);
     v.play_score(&keys, 1.0);
@@ -163,4 +164,52 @@ fn the_chicken_holds_at_every_device_rate() {
             assert!(r > 0.5 * reference && r < 2.0 * reference, "size {size} at {fs} Hz: RMS {r:.4}, 48 kHz {reference:.4}");
         }
     }
+}
+
+#[test]
+fn the_tongue_moves_the_formants() {
+    // the sound of each held vowel, from the syrinx to the beak: "ee" has a low first resonance,
+    // "ah" a high one, "oo" all of its energy low. Before the chicken had a
+    // tongue, "ee" and "ah" peaked within 60 Hz of each other (964/1831 against 1019/1833).
+    use chimera::airway::frequency::{find_peaks, linspace, transfer_function};
+    use chimera::creatures::chicken_sing::vowel_params;
+    let freqs = linspace(100.0, 5000.0, 1000);
+    let shape = |ipa: &str| {
+        chimera::creatures::init();
+        let def = creature_by_id("chicken").unwrap();
+        let init: Vec<(usize, f64)> = vowel_params(ipa).iter().map(|(k, x)| (def.param_index(k).unwrap(), *x)).collect();
+        let v = CreatureVoice::new(def, FS, &init);
+        let trachea = v.sim.tubes().iter().find(|(n, _)| *n == "trachea").unwrap().1;
+        let h = transfer_function(&v.sim.net().unwrap().linear_elements(), trachea.first_node(), &freqs, &[]);
+        let f1 = find_peaks(&freqs, &h.mag, 200.0)[0].freq;
+        // centre of the power below 4 kHz
+        let (mut num, mut den) = (0.0, 0.0);
+        for (f, m) in freqs.iter().zip(&h.mag) {
+            if *f < 4000.0 {
+                num += f * m * m;
+                den += m * m;
+            }
+        }
+        (f1, num / den)
+    };
+    let (ee, ah, oo) = (shape("i"), shape("ɑ"), shape("u"));
+    assert!(ee.0 < ah.0 * 0.7, "F1: ee {} ah {}", ee.0, ah.0);
+    assert!(oo.1 < 0.6 * ee.1.min(ah.1), "centroids: ee {} ah {} oo {}", ee.1, ah.1, oo.1);
+}
+
+#[test]
+fn a_cackled_phrase_ends_in_a_kaak_above_its_note() {
+    // cackling (the default), "gawk" swells above its C5 and falls, as a hen's "bu-KAAAK" does
+    let o = ChickenSingOptions { bpm: 120.0, ..Default::default() };
+    let keys = sing_keys(&bagawk(), &o);
+    let mut v = voice(&[]);
+    v.play_score(&keys, 1.0);
+    let end = keys.iter().map(|k| k.t).fold(0.0, f64::max) + 0.3;
+    let out = render(&mut v, end, 128);
+    assert!(out.iter().all(|x| x.is_finite()));
+    let beat = 0.5;
+    let t = o.t0 + 1.5 * beat + 0.75 * beat;
+    let i = (t * FS) as usize;
+    let got = pitch_of(&out[i..i + 2048]);
+    assert!(got > 523.25 * 1.03 && got < 523.25 * 1.15, "kaak at {got} Hz, wanted 3-15% above C5");
 }

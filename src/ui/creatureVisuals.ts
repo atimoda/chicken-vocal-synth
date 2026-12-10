@@ -50,6 +50,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
       { tube: "bronchusL", path: [[7.8, 3], [9, 4]], label: "Left bronchus", inView: false },
       { tube: "bronchusR", path: [[10, 2.8], [9, 4]], label: "Right bronchus", inView: false },
       { tube: "trachea", path: [[9, 4], [10.8, 7.5], [12.2, 11], [13.2, 14.5], [14.3, 17.5], [15.4, 19.6]], label: "Trachea" },
+      { tube: "mouth", path: [[15.4, 19.6], [15.8, 20.2], [16.2, 20.6]], label: "Mouth and tongue" },
       { tube: "beak", path: [[16.2, 20.6], [18, 20.4], [19.6, 20.2]], label: "Beak" },
     ],
     tubeScale: 2.2,

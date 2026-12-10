@@ -13,8 +13,15 @@
 //!   main "formants" of a chicken. `size` sets its length (and the bird's other dimensions).
 //! - **Larynx**: the cranial larynx has no vocal folds; its slit (glottis) narrows and closes,
 //!   which is how a chicken cuts a call off and how the sung "k" and "g" are made here.
-//! - **Oropharynx** (throat cavity): a Helmholtz-like volume between larynx and beak; swallowing
-//!   it larger darkens the sound ("oo", "o"), smaller brightens it ("ee").
+//! - **Mouth** (oropharynx and oral cavity): a tube from the larynx to the beak, with a tongue
+//!   that can raise a constriction anywhere along it. This is where a talking bird makes its
+//!   vowels (a parrot shapes speech with its tongue and oropharynx, not its syrinx): the tongue
+//!   pulled back into the throat gives "ah", raised under the palate "ee", bunched at the back
+//!   with a nearly closed beak "oo". Raised all the way it seals the mouth: "t", "d", "n" at the
+//!   front, "k", "g" at the back; nearly sealed, the jet through the gap hisses ("s", "sh").
+//!   `throat` widens the part behind the tongue (bigger: darker). The mouth is longer than a real
+//!   chicken's (4-13 cm against 2-5) so that its vowels land near a person's: the price of
+//!   singing words.
 //! - **Beak**: a short horn whose gape controls radiation; closing it is the sung "b", "p", "m".
 //!
 //! Anatomy numbers are textbook ranges (King & McLelland, *Form and Function in Birds*), not
@@ -23,7 +30,7 @@
 use super::build::{TubeArea, TubeOpts, dx_min, fill_areas, tube};
 use super::types::{CallDef, CallKey, CreatureDef, CreatureGroup, CreatureSim, Curve, GateTimes, ParamDef};
 use crate::airway::network::{AirwayNetwork, NoiseSpec, PortSpec, Tube};
-use crate::math::{Drift, cbrt, js_max, js_min, lerp, pow};
+use crate::math::{Drift, PI, cos, js_max, js_min, lerp, pow, smoothstep, sqrt};
 use crate::physics::WALL_TRACHEA;
 use crate::sources::syrinx::SyrinxLabia;
 
@@ -38,6 +45,11 @@ const TRACHEA_MIN: f64 = 4.0;
 const TRACHEA_MAX: f64 = 16.0;
 const BEAK_MIN: f64 = 1.2;
 const BEAK_MAX: f64 = 3.4;
+/// the mouth, larynx to beak (cm): built at the chick's length, like the trachea
+const MOUTH_MIN: f64 = 4.0;
+const MOUTH_MAX: f64 = 13.0;
+/// frication at the tongue's constriction, against the larynx's breath noise
+const FRICATION_K: f64 = NOISE_K;
 
 // parameter indices (order of `def().params`)
 const PITCH: usize = 0;
@@ -51,6 +63,8 @@ const SIZE: usize = 7;
 const LARYNX: usize = 8;
 const THROAT: usize = 9;
 const GAPE: usize = 10;
+const TONGUE: usize = 11;
+const HEIGHT: usize = 12;
 
 pub struct Chicken {
     net: AirwayNetwork,
@@ -61,7 +75,7 @@ pub struct Chicken {
     v_l: usize,
     v_r: usize,
     larynx: usize,
-    oec: usize,
+    mouth: Tube,
     lab_l: SyrinxLabia,
     lab_r: SyrinxLabia,
     jitter: Drift,
@@ -74,9 +88,11 @@ pub struct Chicken {
     /// the shortest the trachea and beak can be at this rate (they are built at these lengths)
     trachea_min: f64,
     beak_min: f64,
+    mouth_min: f64,
     trachea_areas: Vec<f64>,
     beak_areas: Vec<f64>,
-    noise: [NoiseSpec; 2],
+    mouth_areas: Vec<f64>,
+    noise: [NoiseSpec; 3],
 }
 
 fn create(fs: f64) -> Box<dyn CreatureSim> {
@@ -97,30 +113,33 @@ fn create(fs: f64) -> Box<dyn CreatureSim> {
     net.add_port(sac, bron_r.first_node(), PortSpec::new(0.12, 0.5));
     let v_l = net.add_port(bron_l.last_node(), trachea.first_node(), PortSpec::new(0.0, 0.1).kinetic(0.5, 1.0));
     let v_r = net.add_port(bron_r.last_node(), trachea.first_node(), PortSpec::new(0.0, 0.1).kinetic(0.5, 1.0));
-    let oec = net.add_cavity("oropharynx", 1.5, None);
-    let larynx = net.add_port(trachea.last_node(), oec, PortSpec::new(0.12, 0.3).kinetic(0.4, 1.0));
+    let mouth_min = js_max(MOUTH_MIN, floor(4.0));
+    let mouth = tube(&mut net, "mouth", fs, mouth_min, TubeArea::Uniform(1.0), TubeOpts { min: Some(4.0), ..Default::default() });
+    let larynx = net.add_port(trachea.last_node(), mouth.first_node(), PortSpec::new(0.12, 0.3).kinetic(0.4, 1.0));
     let beak_min = js_max(BEAK_MIN, floor(2.0));
     let beak = tube(&mut net, "beak", fs, beak_min, TubeArea::Uniform(0.4), short);
-    let throat_beak = net.connect(oec, beak.first_node());
+    net.connect(mouth.last_node(), beak.first_node());
     net.add_radiation(beak.last_node());
     net.finalize();
     let noise = [
         // breath through the narrowed larynx (the sung s, h, f)
-        NoiseSpec::new(larynx, throat_beak, trachea.branch(trachea.n - 2), 3e-6).band(6000.0, 500.0),
+        NoiseSpec::new(larynx, mouth.branch(0), trachea.branch(trachea.n - 2), 3e-6).band(6000.0, 500.0),
         // turbulence at the syrinx (a squawk's noisy edge)
         NoiseSpec::new(v_l, trachea.branch(1), bron_l.branch(0), 1e-6).band(5000.0, 300.0),
+        // the jet through the tongue's constriction (moved each block to the narrowest point)
+        NoiseSpec::new(mouth.branch(0), mouth.branch(1), mouth.branch(0), 0.0).band(7000.0, 1000.0),
     ];
     let fs_ctrl = fs / 256.0;
     Box::new(Chicken {
         net,
-        tubes: vec![("trachea", trachea), ("beak", beak), ("bronchusL", bron_l), ("bronchusR", bron_r)],
+        tubes: vec![("trachea", trachea), ("mouth", mouth), ("beak", beak), ("bronchusL", bron_l), ("bronchusR", bron_r)],
         trachea,
         beak,
         sac,
         v_l,
         v_r,
         larynx,
-        oec,
+        mouth,
         lab_l: SyrinxLabia::new(fs, 0.0),
         lab_r: SyrinxLabia::new(fs, 0.7),
         jitter: Drift::new(fs_ctrl, 9.0, 0x0c4c_6b3e),
@@ -129,8 +148,10 @@ fn create(fs: f64) -> Box<dyn CreatureSim> {
         amax: AMAX,
         trachea_min,
         beak_min,
+        mouth_min,
         trachea_areas: vec![0.0; trachea.n],
         beak_areas: vec![0.0; beak.n],
+        mouth_areas: vec![0.0; mouth.n],
         noise,
     })
 }
@@ -176,15 +197,55 @@ impl CreatureSim for Chicken {
         self.net.set_tube_targets(self.trachea, areas, Some(len), None);
         let larynx = js_max(0.0, p[LARYNX]) * lerp(0.05, 0.16, size);
         self.net.set_port_target(self.larynx, larynx);
-        let throat = p[THROAT] * lerp(0.25, 1.0, size);
-        self.net.set_node_area_target(self.oec, throat / cbrt(1.5));
+        // the mouth: a tube whose area dips under the tongue's hump (a raised cosine around the
+        // tongue's place), widened behind it by `throat`
+        // (a chick's mouth is short, a hen's nearly a rooster's: her vowels stay apart)
+        let m_len = js_max(self.mouth_min, lerp(MOUTH_MIN, MOUTH_MAX, sqrt(size)));
+        let a0 = lerp(0.6, 1.6, size);
+        let back = sqrt(p[THROAT] / 1.5);
+        let place = lerp(0.2, 0.92, p[TONGUE]);
+        let open = js_max(0.0, 1.0 - p[HEIGHT]);
+        // a raised tongue takes a narrower hump (a tip), a low one a broad one
+        let w = lerp(0.3, 0.16, p[TONGUE]);
+        let areas = fill_areas(
+            self.mouth,
+            |u| {
+                let d = (u - place) / w;
+                // flat-topped, so the narrowest point always covers a section (on a coarse grid a
+                // peaked hump fell between sections: "t" never sealed and "s" never hissed)
+                let bump = if d.abs() < 1.0 { js_min(1.0, 0.8 * (1.0 + cos(PI * d))) } else { 0.0 };
+                let wide = if u < place { lerp(1.0, back, smoothstep(place, 0.0, u)) } else { 1.0 };
+                a0 * wide * (1.0 - bump * (1.0 - open * sqrt(open)))
+            },
+            &mut self.mouth_areas,
+        );
+        self.net.set_tube_targets(self.mouth, areas, Some(m_len), None);
+        // the narrowest point of the mouth, and how narrow (0 open … 1 a hissing slit)
+        let mut k = 0;
+        for i in 1..self.mouth.n {
+            if self.mouth_areas[i] < self.mouth_areas[k] {
+                k = i;
+            }
+        }
+        let narrow = 1.0 - smoothstep(0.015, 0.045, self.mouth_areas[k] / a0);
         let gape = p[GAPE];
         let beak_len = js_max(self.beak_min, lerp(BEAK_MIN, BEAK_MAX, size));
         let scale = lerp(0.35, 1.0, size);
         let areas = fill_areas(self.beak, |u| scale * (0.03 + gape * (0.2 + 0.9 * u)), &mut self.beak_areas);
         self.net.set_tube_targets(self.beak, areas, Some(beak_len), None);
-        self.noise[0].gain = NOISE_K * (0.04 + 2.0 * p[BREATH]);
+        // breath noise at the larynx, unless the mouth is narrowed: then the jet hisses there
+        self.noise[0].gain = NOISE_K * (0.04 + 2.0 * p[BREATH] * (1.0 - 0.85 * narrow));
         self.noise[1].gain = 0.25 * NOISE_K * p[HARSH] * p[ROUGH] * p[ROUGH];
+        let n = self.mouth.n;
+        let src = self.mouth.branch(js_min((n - 2) as f64, k as f64) as usize);
+        // the jet leaves the constriction where the mouth widens again, and its noise is made a
+        // section past that (injected inside the slit it would drive almost no flow)
+        let mut j = k;
+        while j + 1 < n && self.mouth_areas[j + 1] < 3.0 * self.mouth_areas[k] + 1e-3 {
+            j += 1;
+        }
+        let fwd = if j + 2 < n { self.mouth.branch(j + 1) } else { self.beak.branch(0) };
+        self.noise[2] = NoiseSpec::new(src, fwd, self.mouth.branch(k.saturating_sub(1).min(n - 2)), FRICATION_K * narrow).band(7000.0, 1000.0);
         self.net.set_noise_sources(&self.noise);
     }
     #[inline]
@@ -306,6 +367,8 @@ pub fn def() -> CreatureDef {
             ParamDef::new("larynx", "Larynx opening", 0.0, 1.0, 1.0).smooth(0.006),
             ParamDef::new("throat", "Throat cavity size", 0.3, 4.0, 1.5).unit("cm³").log().smooth(0.02).digits(2),
             ParamDef::new("gape", "Beak gape", 0.0, 1.0, 0.45).smooth(0.008),
+            ParamDef::new("tongue", "Tongue back ↔ front", 0.0, 1.0, 0.5).smooth(0.012),
+            ParamDef::new("height", "Tongue height", 0.0, 1.0, 0.0).smooth(0.01),
         ],
         calls: vec![
             CallDef::new("cluck", "Clucks", "A hen's contented, low \"buk… buk… buk\"", Some(330.0), cluck_keys),

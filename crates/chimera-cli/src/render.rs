@@ -847,7 +847,7 @@ pub fn creature(ctx: &Ctx, a: &[String]) -> Result<(), String> {
 }
 
 /// The chicken sings a melody: `render chicken <in.json | demo song name> [out] [--size x]
-/// [--shift st] [--bpm n] [--harsh x] [--rough x] [--staccato x] [--pressure kPa]`. The JSON is
+/// [--shift st] [--bpm n] [--harsh x] [--rough x] [--staccato x] [--pressure kPa] [--cackle 0..1]`. The JSON is
 /// `render notes`'s melody (`bpm`, `notes`, and `lyrics` or `syllables`); a demo song's name
 /// ("Daisy Bell") sings that song.
 pub fn chicken(ctx: &Ctx, a: &[String]) -> Result<(), String> {
@@ -867,6 +867,7 @@ pub fn chicken(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                 "rough" => o.rough = v,
                 "staccato" => o.staccato = v,
                 "pressure" => o.pressure = v,
+                "cackle" => o.cackle = v,
                 _ => return Err(format!("unknown option --{name}")),
             }
         } else {
