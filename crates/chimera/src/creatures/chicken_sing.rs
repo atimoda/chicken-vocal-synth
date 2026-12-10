@@ -236,8 +236,8 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         let owner = if melisma(s) { held.map(|h| h.0).unwrap_or(s) } else { s };
         if !melisma(s) {
             held = Some((s, main, glide));
-            // onset consonants, before the beat (at most 0.3 of the note before, 0.2 s)
-            let (c, len) = cluster(&s.onset, js_max(0.0, js_min(0.2, ts - free - 0.035)));
+            // onset consonants, before the beat, in the time the note before left them (see `next_on`)
+            let (c, len) = cluster(&s.onset, js_max(0.0, js_min(0.2, ts - free)));
             let a = ts - len;
             if !flowing {
                 // breathe in, then open the air sacs at the first closure: pressure builds behind it
@@ -274,8 +274,15 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
         } else {
             0.0
         };
-        let (c, len) = cluster(&owner.coda, js_max(0.0, dur * 0.45));
-        let ve = te - gap - len;
+        // the next syllable's onset consonants come before its beat, so this note leaves them room
+        // (at most 0.35 of it, 0.2 s): without it a word's first consonant, squeezed between this
+        // note's end and the next beat, was only a click
+        let next_on = match notes.get(i + 1) {
+            Some(m) if m.midi > 0.0 && !melisma(&m.syl) => cluster(&m.syl.onset, js_min(0.2, dur * 0.35)).1,
+            _ => 0.0,
+        };
+        let (c, len) = cluster(&owner.coda, js_max(0.0, dur * 0.4));
+        let ve = te - next_on - gap - len;
         // the vowel holds (a diphthong glides in its last third)
         if let Some(g) = glide {
             let at = js_max(ts + 0.05, ve - js_min(0.15, (ve - ts) * 0.4));
@@ -285,7 +292,7 @@ pub fn sing_keys(notes: &[SungNote], o: &ChickenSingOptions) -> Vec<CallKey> {
             push(&mut keys, js_max(ts + 0.02, ve - 0.01), &main, &[], None);
         }
         consonants(&mut keys, ve, &c);
-        let end = te - gap;
+        let end = te - next_on - gap;
         if breath {
             keys.push(CallKey::new(end, &[("gate", 1.0), ("pitch", hz)]));
             keys.push(CallKey::new(end + 0.035, &[("gate", 0.0), ("pitch", hz * 0.85)]).curve(Curve::Exp));
@@ -343,5 +350,21 @@ mod tests {
         let (a, g) = vowel(&seg("aɪ"));
         assert_eq!(a, vowel_char('a').unwrap());
         assert_eq!(g, vowel_char('ɪ'));
+    }
+
+    #[test]
+    fn a_words_first_consonant_mid_phrase_gets_its_time() {
+        // "see saw": the s of "saw" used to be squeezed to nothing between the end of "see" and
+        // the next beat (a click); it now takes its time from the end of "see"
+        let notes = vec![
+            SungNote { midi: 64.0, beats: 1.0, syl: syl(&["s"], "i", &[], true, false) },
+            SungNote { midi: 64.0, beats: 1.0, syl: syl(&["s"], "ɔ", &[], true, true) },
+        ];
+        let o = ChickenSingOptions { bpm: 90.0, ..Default::default() };
+        let keys = sing_keys(&notes, &o);
+        let beat2 = o.t0 + 60.0 / 90.0;
+        let hiss: Vec<f64> = keys.iter().filter(|k| k.t > o.t0 + 0.1 && k.t < beat2 && k.v.0.contains(&("breath", 1.0))).map(|k| k.t).collect();
+        let held = hiss.iter().cloned().fold(f64::MIN, f64::max) - hiss.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(held > 0.03, "the s of saw is held {held} s");
     }
 }
